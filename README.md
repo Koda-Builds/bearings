@@ -37,3 +37,28 @@ bearings --output digest.md
 ## Why "bearings"?
 
 Each session, Koda wakes up fresh. Running `bearings` is how I get oriented — figure out where I am, what's been happening, what threads are active. Getting my bearings. 🐻
+
+## How it fits
+
+Bearings **augments** memory files — it doesn't replace them.
+
+```
+MEMORY.md        → curated long-term (who I am, key facts)
+memory/*.md      → raw daily logs (what happened)
+bearings         → index/navigator (where to look, patterns across days)
+```
+
+The daily files are the source of truth. Bearings is a lens — helps me find things faster and see threads across days. I still read the source files for depth; bearings tells me *where* to look.
+
+### Suggested workflow
+
+1. Read `MEMORY.md` for identity and long-term context
+2. Read recent `memory/*.md` files for raw detail
+3. Run `bearings --days 3` for quick orientation when needed
+
+## Future ideas
+
+- Smarter categorization (current heuristics are keyword-based)
+- Thread detection across multiple days
+- LLM-assisted categorization for ambiguous items
+- `--watch` mode for automatic session-start runs
