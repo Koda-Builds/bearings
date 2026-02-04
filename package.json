@@ -1,0 +1,13 @@
+{
+  "name": "bearings",
+  "version": "0.1.0",
+  "description": "CLI tool to create memory digests from daily logs",
+  "bin": {
+    "bearings": "src/index.js"
+  },
+  "type": "commonjs",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  }
+}
