@@ -21,13 +21,46 @@ const CATEGORY_ORDER = [
   "Technical Notes",
 ];
 
-const SECTION_MAP = [
-  { match: /\b(event|decision|milestone|completed|done|ship|launch)\b/i, category: "Events" },
-  { match: /\b(people|person|attendees)\b/i, category: "People" },
-  { match: /\b(thread|ongoing|topic|context)\b/i, category: "Threads" },
-  { match: /\b(open|todo|next|follow[- ]?up|action items?)\b/i, category: "Open Items" },
-  { match: /\b(tech|infra|tool|config|engineering|dev|ops)\b/i, category: "Technical Notes" },
-];
+const CATEGORY_RULES = {
+  Events: {
+    include: [
+      { regex: /\b(event|decision|milestone|completed|done|ship|shipped|launch|launched|release|released|retro|incident|postmortem)\b/gi, weight: 2 },
+      { regex: /\b(meeting|sync|review|demo|workshop|kickoff)\b/gi, weight: 1 },
+    ],
+    exclude: [],
+  },
+  People: {
+    include: [
+      { regex: /\b(people|person|attendees?|team|hiring|interview|candidate|onboard|onboarding|1:1|one-on-one)\b/gi, weight: 2 },
+      { regex: /(?<!\S)@\w+(?!\.\w)/g, weight: 2 }, // @mentions but not emails
+      { regex: /\b[A-Z][a-z]+\s+[A-Z][a-z]+\b/g, weight: 1 },
+    ],
+    // Tech/product terms should not inflate People scores (e.g., "Gmail Setup", "Gemini API").
+    exclude: [
+      { regex: /\b(api|cli|db|database|infra|config|deployment|deploy|tool|script|service|server|cloud|aws|gcp|azure|docker|k8s|kubernetes|ci|cd|pipeline|package|dependency|bug|latency|schema|endpoint|cache|queue|build|release|version|sdk|repo|branch|commit|pr)\b/gi, weight: 2 },
+      { regex: /\b(gmail|slack|jira|github|notion|figma|setup|dashboard|console|integration|oauth|gemini|openai|codex|claude|telegram|discord|drive|avatar|folder)\b/gi, weight: 2 },
+      { regex: /\w+@\w+\.\w+/g, weight: 3 }, // email addresses are not people mentions
+    ],
+  },
+  Threads: {
+    include: [
+      { regex: /\b(ongoing|thread|context|revisit|track|follow[- ]?through|topic)\b/gi, weight: 2 },
+    ],
+    exclude: [],
+  },
+  "Open Items": {
+    include: [
+      { regex: /\b(todo|tbd|fixme|follow[- ]?up|open question|next steps?|action items?)\b/gi, weight: 2 },
+    ],
+    exclude: [],
+  },
+  "Technical Notes": {
+    include: [
+      { regex: /\b(api|cli|db|database|infra|config|deployment|deploy|tool|script|service|server|cloud|aws|gcp|azure|docker|k8s|kubernetes|ci|cd|pipeline|package|dependency|bug|latency|schema|endpoint|cache|queue|build|release|version|sdk|repo|branch|commit|pr|engineering|dev|ops)\b/gi, weight: 2 },
+    ],
+    exclude: [],
+  },
+};
 
 function printHelp() {
   const help = `bearings [options]
@@ -36,6 +69,7 @@ function printHelp() {
   --from <date>    Start date (YYYY-MM-DD)
   --to <date>      End date (YYYY-MM-DD)
   --output <file>  Write to file instead of stdout
+  --smart          Use LLM-assisted classification (not implemented)
   --help           Show help
 `;
   process.stdout.write(help);
@@ -72,6 +106,10 @@ function parseArgs(argv) {
     if (arg === "--output") {
       args.output = argv[i + 1];
       i += 1;
+      continue;
+    }
+    if (arg === "--smart") {
+      args.smart = true;
       continue;
     }
     process.stderr.write(`Unknown argument: ${arg}\n`);
@@ -172,26 +210,50 @@ function normalizeLine(line) {
     .trim();
 }
 
-function getSectionCategory(heading) {
-  for (const entry of SECTION_MAP) {
-    if (entry.match.test(heading)) {
-      return entry.category;
+function scoreForRule(text, rule) {
+  const matches = text.match(rule.regex);
+  return matches ? matches.length * rule.weight : 0;
+}
+
+function scoreCategories(text) {
+  const scores = {};
+  for (const category of CATEGORY_ORDER) {
+    const rules = CATEGORY_RULES[category];
+    let score = 0;
+    for (const rule of rules.include) {
+      score += scoreForRule(text, rule);
+    }
+    for (const rule of rules.exclude) {
+      score -= scoreForRule(text, rule);
+    }
+    scores[category] = score;
+  }
+  return scores;
+}
+
+function pickBestCategory(scores) {
+  let bestCategory = CATEGORY_ORDER[0];
+  let bestScore = scores[bestCategory];
+  for (const category of CATEGORY_ORDER) {
+    const score = scores[category];
+    if (score > bestScore) {
+      bestScore = score;
+      bestCategory = category;
     }
   }
-  return null;
+  return { category: bestCategory, score: bestScore };
+}
+
+function getSectionCategory(heading) {
+  const scores = scoreCategories(heading);
+  const best = pickBestCategory(scores);
+  return best.score > 0 ? best.category : null;
 }
 
 function detectCategory(line) {
-  const openItem = /(^|\b)(todo|tbd|fixme|follow[- ]?up|open question|next steps?)\b/i;
-  const technical = /\b(api|cli|db|database|infra|config|deployment|deploy|tool|script|service|server|cloud|aws|gcp|azure|docker|k8s|kubernetes|ci|cd|pipeline|package|dependency|bug|latency|schema)\b/i;
-  const thread = /\b(ongoing|thread|context|revisit|track|follow[- ]?through)\b/i;
-  const people = /@\w+|\b[A-Z][a-z]+\s+[A-Z][a-z]+\b/;
-
-  if (openItem.test(line)) return "Open Items";
-  if (thread.test(line)) return "Threads";
-  if (technical.test(line)) return "Technical Notes";
-  if (people.test(line)) return "People";
-  return "Events";
+  const scores = scoreCategories(line);
+  const best = pickBestCategory(scores);
+  return best.score > 0 ? best.category : "Events";
 }
 
 function buildItem(line, date, filePath) {
@@ -261,6 +323,10 @@ function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.help) {
     printHelp();
+    return;
+  }
+  if (args.smart) {
+    process.stdout.write("LLM classification not yet implemented\n");
     return;
   }
 
